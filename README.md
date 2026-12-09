@@ -12,9 +12,9 @@ The Lehmus API is only reachable from the University network/VPN. I work on an e
 python3.13 -m venv .venv && source .venv/bin/activate   # Python >= 3.11
 pip install -r requirements.txt
 cp .env.example .env        # fill in JUDGE_API_KEY (Gemini key); never commit .env
-python -u painter_critic.py                  # default: Gemini backend, up to 30 rounds
-python -u painter_critic.py --max-rounds 5   # shorter run
-python -u painter_critic.py --backend lehmus # needs University network + LEHMUS_API_KEY
+python -u painter_critic.py                  # default: Lehmus (Gemma 4 31B), up to 30 rounds; needs University network/VPN + LEHMUS_API_KEY
+python -u painter_critic.py --backend gemini # Gemini backend used for the submitted run (needs JUDGE_API_KEY)
+python -u painter_critic.py --backend gemini --max-rounds 6   # the exact command used for the submitted run
 ```
 
 Outputs go to `output/`: `round_001.png`, `round_002.png`, `contact_sheet.png` (all rounds side by side), `conversation_log.json` (every message, tool call and tool result). `run.log` is the full console conversation of the submitted run.

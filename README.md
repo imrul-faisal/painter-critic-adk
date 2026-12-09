@@ -17,7 +17,7 @@ python -u painter_critic.py --max-rounds 5   # shorter run
 python -u painter_critic.py --backend lehmus # needs University network + LEHMUS_API_KEY
 ```
 
-Outputs go to `output/`: `round_001.png` ... `round_006.png`, `contact_sheet.png` (all rounds side by side), `conversation_log.json` (every message, tool call and tool result). `run.log` is the full console conversation of the submitted run.
+Outputs go to `output/`: `round_001.png`, `round_002.png`, `contact_sheet.png` (all rounds side by side), `conversation_log.json` (every message, tool call and tool result). `run.log` is the full console conversation of the submitted run.
 
 ## Subject prompt
 
@@ -34,10 +34,9 @@ Outputs go to `output/`: `round_001.png` ... `round_006.png`, `contact_sheet.png
 - **Roles:** the Painter only draws and applies every critique point; the Critic only evaluates (fixed format: WORKS WELL / TO CHANGE / NEXT STEPS with coordinates and colours).
 - **Network:** `truststore.inject_into_ssl()` is used so TLS-inspecting proxies (Zscaler) work. The API key is read from `.env`/environment only.
 
-## Observations (submitted run: 6 rounds, Critic stopped with `exit_loop`)
+## Observations (submitted run: 2 rounds, Critic stopped with `exit_loop`)
 
-- **Went well:** all 6 rounds produced valid 200x200 PNGs; the scene stayed recognisable (sky, mountains, sun, lake, house with roof and window, trees); the Critic gave concrete feedback with coordinates and colours and the Painter applied it (mountain shapes, house, trees and reflections changed between rounds); the log shows a genuine Painter-Critic loop.
-- **Went wrong:** visual improvement after the first rounds is limited. In the final image the sun is still a full disc in front of the mountains (not half-set), a tree overlaps it, a small pale notch remains between the mountains, and the lake is a flat rectangle. The Critic sometimes called a defect fixed while it was still visible, and its advice ("draw the mountains, then redraw the sun") produced the wrong layer order. Round 1 used about 87 tool calls although the prompt asked for at most 25 (a prompt is not an enforced limit).
-- **Stopping:** in round 5 the Critic tried to stop while still listing a change; my minimum-round guard (`MIN_ROUNDS = 6`) rejected it. The guard compensates for a Critic that is too generous and is not part of the assignment.
-- **Engineering issues:** a wrapper around the tool functions initially hid their signature from ADK (fixed with `functools.wraps`); one run hung on a stalled HTTP request, so requests now have a 90 s timeout and retries.
-- **Not included:** stricter Critic criteria and back-to-front drawing instructions looked promising in partial runs, but they were not completed and verified (free-tier quota ran out), so they are not part of the submitted code.
+- **Went well:** both rounds produced valid 200x200 PNGs. Round 1 blocked in sky, sun, mountains, lake, house and tree; the Critic checked a 7-item list and gave coordinate-level feedback; the Painter applied it in round 2 (cleaner tree/mountain layering, sky gradient, house with roof and window, reflection stripes). The Painter's tool calls are capped at 30 per round by a callback.
+- **Went wrong:** the Critic was too lenient and stopped after round 2 ("TO CHANGE: None") although the sun is wrong: its upper half is hidden and a lower half sits in the lake, i.e. it looks sunk into the water instead of half-set behind the mountains. The lake is a flat dark rectangle and the mountains are simple polygons. Little iterative progress is visible because the Critic stopped early.
+- **Design changes after an earlier 6-round run** (kept in git history): removed the artificial minimum-round guard, added a stricter Critic checklist, back-to-front painting order, smallest-correction guidance and a real tool-call cap.
+- **Engineering issues:** a wrapper hid the tool signatures from ADK until `functools.wraps` was used; a hung HTTP request led to a 90 s timeout plus retries; the Gemini free tier has a daily request quota.

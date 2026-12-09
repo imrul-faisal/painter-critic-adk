@@ -1,6 +1,6 @@
 """Painter + Critic multi-agent drawing system built with Google ADK.
 
-Run:  python painter_critic.py [--max-rounds 30] [--backend gemini|lehmus]
+Run:  python painter_critic.py [--max-rounds 30] [--backend lehmus|gemini]
 """
 import argparse
 import asyncio
@@ -14,7 +14,7 @@ from pathlib import Path
 import truststore
 
 truststore.inject_into_ssl()  # use the OS trust store (needed behind TLS-inspecting proxies)
-warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", message=".*LoopAgent.*", category=DeprecationWarning)
 
 from dotenv import load_dotenv
 from google.adk.agents import LlmAgent, LoopAgent, SequentialAgent
@@ -26,7 +26,6 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 load_dotenv(HERE / ".env")
-load_dotenv(HERE.parent / "Assignment_2" / ".env")  # optional fallback for local testing with Gemini
 
 SIZE = 200
 SUBJECT = (
@@ -133,15 +132,18 @@ def attach_canvas(callback_context, llm_request):
 
 def start_round(callback_context):
     callback_context.state["round"] = callback_context.state.get("round", 0) + 1
+    callback_context.state["calls"] = 0
 
 
-MIN_ROUNDS = 6
+MAX_TOOL_CALLS = 30
 
 
-def guard_exit(tool, args, tool_context):
-    """before_tool_callback of the Critic: refuse exit_loop in early rounds (returning a dict skips the real tool)."""
-    if tool.name == "exit_loop" and tool_context.state.get("round", 0) < MIN_ROUNDS:
-        return {"error": f"Too early to stop: the drawing must go through at least {MIN_ROUNDS} rounds. Give feedback text instead."}
+def limit_tool_calls(tool, args, tool_context):
+    """before_tool_callback of the Painter: enforce a per-round tool-call cap (returning a dict skips the real tool)."""
+    n = tool_context.state.get("calls", 0) + 1
+    tool_context.state["calls"] = n
+    if n > MAX_TOOL_CALLS:
+        return {"error": f"Tool-call limit of {MAX_TOOL_CALLS} per round reached. Stop drawing and reply with one sentence."}
     return None
 
 
@@ -158,9 +160,9 @@ def make_model(backend: str):
     if backend == "gemini":  # Gemini via its OpenAI-compatible endpoint (Lehmus is unreachable from my employer laptop)
         return LiteLlm(model="openai/" + os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                        api_base=os.environ.get("JUDGE_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-                       api_key=os.environ["JUDGE_API_KEY"], num_retries=6, timeout=90)
+                       api_key=os.environ["JUDGE_API_KEY"], num_retries=10, timeout=90)
     return LiteLlm(model="openai/jwwqblcgkizlhxjjbkcp", api_base="https://api.lehmus-ai.oulu.fi/v1",
-                   api_key=os.environ["LEHMUS_API_KEY"], num_retries=6, timeout=90)
+                   api_key=os.environ["LEHMUS_API_KEY"], num_retries=10, timeout=90)
 
 
 def build(backend: str, max_rounds: int):
@@ -178,11 +180,13 @@ Critic's latest feedback (empty in the first round): {{feedback?}}
 Rules:
 - Round 1: block in the whole composition (background sky, ground/water, large shapes), then main objects.
 - Later rounds: address EVERY actionable suggestion from the critic's feedback, keep what already works, and add detail. Do not erase the picture.
-- Draw large areas first, details later. Later calls paint over earlier ones.
-- Make roughly 8-20 tool calls per round, then STOP calling tools (hard limit 25 per round); use filled shapes, never single pixels. Do not repeat a call you already made.
+- Draw back to front; later calls paint over earlier ones: sky (several horizontal bands for a sunset gradient), the COMPLETE sun, then mountains drawn OVER the lower part of the sun so it is half hidden (never redraw the sun after the mountains), lake (top edge = horizon), shoreline, house and tree, small details last (window, door, sun reflection stripes under the sun, tree as stacked triangles with trunk).
+- Fix defects with the smallest possible correction: redraw only the affected shape, never paint large rectangles over existing objects. Before each call, consider what it will cover.
+- Make roughly 8-20 tool calls per round, then STOP calling tools (the system rejects calls beyond 30 per round); use filled shapes, never single pixels. Do not repeat a call you already made.
 - When done, reply with one short sentence describing what you changed.""",
         tools=[draw_rectangle, draw_line, draw_circle, draw_ellipse, draw_polygon, fill_background],
         before_agent_callback=start_round,
+        before_tool_callback=limit_tool_calls,
         before_model_callback=attach_canvas,
         after_agent_callback=save_round,
     )
@@ -193,17 +197,17 @@ Rules:
         instruction=f"""You are the ART CRITIC. You evaluate the Painter's 200x200 digital drawing by LOOKING at the attached image (grid lines and numbers are only coordinate aids).
 Intended subject: {SUBJECT}
 
-Judge only what you see: composition, presence and recognisability of every requested element, colours, proportions, detail.
+Check each item separately against the image: (1) sun half hidden by the mountains, (2) no sky-coloured gap or rectangular cutout in the mountains, (3) no tree or other object covers the sun, (4) house body, roof and window all visible, (5) lake with reflection stripes under the sun, (6) sky gradient, (7) latest edit did not damage anything previously correct.
+Describe what you SEE honestly; do not claim a defect is fixed unless you can see it is fixed. Suggest corrections that respect back-to-front layer order (e.g. to hide the sun behind mountains, redraw the mountain polygons over it, not the sun over the mountains) and avoid large overpainting.
 Respond in exactly this format:
 WORKS WELL: (bullets)
-TO CHANGE: (bullets)
-NEXT STEPS: (3-6 concrete instructions with approximate pixel coordinates and colours, e.g. "draw a red triangle roof with points (30,120),(60,100),(90,120)")
+TO CHANGE: (bullets, or "None")
+NEXT STEPS: (3-6 concrete instructions with approximate pixel coordinates and colours, or "None")
 
-This is round {{round}}. Stopping: The system refuses to stop before round 6. From round 6 on, if the drawing clearly shows all requested elements and is polished, write a short final verdict and then call the exit_loop tool. Otherwise do NOT call it. Be demanding in early rounds; max {max_rounds} rounds are allowed.""",
+Stopping: call exit_loop ONLY if every checklist item passes, TO CHANGE is "None" and NEXT STEPS is "None"; never call it in a response that lists a required change. Otherwise do NOT call it. At most {max_rounds} rounds are allowed.""",
         tools=[exit_loop],
         output_key="feedback",
         before_model_callback=attach_canvas,
-        before_tool_callback=guard_exit,
     )
     return SequentialAgent(
         name="DrawingSystem",
@@ -215,7 +219,7 @@ This is round {{round}}. Stopping: The system refuses to stop before round 6. Fr
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-rounds", type=int, default=30)
-    ap.add_argument("--backend", choices=["lehmus", "gemini"], default="gemini")
+    ap.add_argument("--backend", choices=["lehmus", "gemini"], default="lehmus")
     args = ap.parse_args()
 
     OUT.mkdir(exist_ok=True)

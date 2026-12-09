@@ -135,7 +135,15 @@ def start_round(callback_context):
     callback_context.state["calls"] = 0
 
 
+MIN_ROUNDS = 3
 MAX_TOOL_CALLS = 30
+
+
+def guard_exit(tool, args, tool_context):
+    """before_tool_callback of the Critic: refuse exit_loop before MIN_ROUNDS (returning a dict skips the real tool)."""
+    if tool.name == "exit_loop" and tool_context.state.get("round", 0) < MIN_ROUNDS:
+        return {"error": f"Too early to stop: at least {MIN_ROUNDS} rounds are required. Give feedback text instead."}
+    return None
 
 
 def limit_tool_calls(tool, args, tool_context):
@@ -178,7 +186,8 @@ You are shown the current canvas image (with a coordinate grid that is NOT part 
 Critic's latest feedback (empty in the first round): {{feedback?}}
 
 Rules:
-- Round 1: block in the whole composition (background sky, ground/water, large shapes), then main objects.
+- Round 1 recipe (horizon at y=110), in this order: (a) sky bands: rectangles y 0-40 yellow, 40-75 orange, 75-110 red-orange; (b) the COMPLETE sun: circle centre (100,105) radius 25, orange-red; (c) two mountain polygons with base on y=110, e.g. [[0,110],[45,65],[90,110]] and [[110,110],[155,60],[200,110]] in blue, leaving the sun visible between them; (d) lake: rectangle (0,110)-(200,200) in blue, drawn AFTER the sun so the lake hides its lower half; (e) left shore strip, house (rectangle, red triangle roof, yellow window) at x 20-60, pine tree (stacked triangles + trunk) at x 65-85, both clear of the sun; (f) a few orange reflection lines under the sun.
+- Later rounds: make ONLY the small edits the critic asks for (max ~8 calls). Never redraw the sun, lake or sky unless asked.
 - Later rounds: address EVERY actionable suggestion from the critic's feedback, keep what already works, and add detail. Do not erase the picture.
 - Draw back to front; later calls paint over earlier ones: sky (several horizontal bands for a sunset gradient), the COMPLETE sun, then mountains drawn OVER the lower part of the sun so it is half hidden (never redraw the sun after the mountains), lake (top edge = horizon), shoreline, house and tree, small details last (window, door, sun reflection stripes under the sun, tree as stacked triangles with trunk).
 - Fix defects with the smallest possible correction: redraw only the affected shape, never paint large rectangles over existing objects. Before each call, consider what it will cover.
@@ -204,9 +213,10 @@ WORKS WELL: (bullets)
 TO CHANGE: (bullets, or "None")
 NEXT STEPS: (3-6 concrete instructions with approximate pixel coordinates and colours, or "None")
 
-Stopping: call exit_loop ONLY if every checklist item passes, TO CHANGE is "None" and NEXT STEPS is "None"; never call it in a response that lists a required change. Otherwise do NOT call it. At most {max_rounds} rounds are allowed.""",
+Stopping: call exit_loop ONLY if every checklist item passes, TO CHANGE is "None" and NEXT STEPS is "None"; never call it in a response that lists a required change. The system rejects stopping before round 3. Otherwise do NOT call it. At most {max_rounds} rounds are allowed.""",
         tools=[exit_loop],
         output_key="feedback",
+        before_tool_callback=guard_exit,
         before_model_callback=attach_canvas,
     )
     return SequentialAgent(

@@ -17,7 +17,7 @@ python -u painter_critic.py --backend gemini # Gemini backend used for the submi
 python -u painter_critic.py --backend gemini --max-rounds 6   # the exact command used for the submitted run
 ```
 
-Outputs go to `output/`: `round_001.png`, `round_002.png`, `contact_sheet.png` (all rounds side by side), `conversation_log.json` (every message, tool call and tool result). `run.log` is the full console conversation of the submitted run.
+Outputs go to `output/`: `round_001.png` to `round_005.png`, `contact_sheet.png` (all rounds side by side), `conversation_log.json` (every message, tool call and tool result). `run.log` is the full console conversation of the submitted run.
 
 ## Subject prompt
 
